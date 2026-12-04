@@ -10,6 +10,9 @@ compatibility_date = "2026-07-12"
 #   wrangler secret put BC_ACCESS_TOKEN    # BigCommerce API access token (X-Auth-Token)
 #   wrangler secret put MCP_AUTH_TOKEN     # Master key: pasted at /authorize to approve
 #                                          # new OAuth clients (Claude custom connector).
+#   wrangler secret put BC_ORDERS_WRITE_TOKEN  # Web Order Clerk only (Orders: modify,
+#                                          # Products: read-only). Used ONLY via
+#                                          # src/lib/bc-write.js (allowlisted requests).
 #
 # For local development with `wrangler dev`, put the same three keys in a
 # .dev.vars file (gitignored). See .dev.vars.example for the template.
@@ -39,6 +42,17 @@ preview_id = "fe97b62951cf4ffea7a2fcfda256c2a3"
 binding = "LEAD_TIME_KV"
 id = "ac71ace186794df08dd39d9211bf204f"
 preview_id = "07a36839caae47fd90609cf526b9877c"
+
+# ---------------------------------------------------------------------------
+# Web Order Clerk write log (set_staff_notes, set_order_status,
+# capture_order_payments; read with get_write_log). No addresses/emails/phones.
+#   wrangler kv namespace create ORDER_WRITE_LOG_KV             -> copy "id"
+#   wrangler kv namespace create ORDER_WRITE_LOG_KV --preview   -> copy "preview_id"
+# ---------------------------------------------------------------------------
+[[kv_namespaces]]
+binding = "ORDER_WRITE_LOG_KV"
+id = "fc4bec59531143109626059ae5e3782e"
+preview_id = "9586ef9213ec46e09e1b499d84cbca1d"
 
 [observability]
 enabled = true

@@ -16,6 +16,11 @@ import { apiTool as getCategories } from "./get-categories.js";
 import { apiTool as auditNewArrivals } from "./audit-new-arrivals.js";
 import { apiTool as syncNewArrivals } from "./sync-new-arrivals.js";
 import { apiTool as setLaunchDate } from "./set-launch-date.js";
+import { apiTool as getOrderDetails } from "./get-order-details.js";
+import { apiTool as setStaffNotes } from "./set-staff-notes.js";
+import { apiTool as setOrderStatus } from "./set-order-status.js";
+import { apiTool as captureOrderPayments } from "./capture-order-payments.js";
+import { apiTool as getWriteLog } from "./get-write-log.js";
 
 export const tools = [
   getAllProducts,
@@ -30,4 +35,10 @@ export const tools = [
   auditNewArrivals,
   syncNewArrivals,
   setLaunchDate,
+  // Web Order Clerk: these use BC_ORDERS_WRITE_TOKEN through src/lib/bc-write.js only.
+  getOrderDetails,
+  setStaffNotes,
+  setOrderStatus,
+  captureOrderPayments,
+  getWriteLog,
 ];

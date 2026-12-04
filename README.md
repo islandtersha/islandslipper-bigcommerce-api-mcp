@@ -36,6 +36,44 @@ is pasted once per client to approve it.
 | `audit_new_arrivals` | Read-only report of what the New Arrivals sync would do. See [New Arrivals sync](#new-arrivals-sync). |
 | `sync_new_arrivals` | Sync the New Arrivals category with the launch-date rule. Defaults to `dry_run=true`. |
 | `set_launch_date` | Set only the `~launch_date` custom field on up to 43 products. Defaults to `dry_run=true`. |
+| `get_order_details` | Web Order Clerk, read-only: up to 14 orders' status, payment, notes, billing/shipping addresses, line items with options, and flags (`triangle`, `bill_ship_differ`, `known_fraud_address`, `has_note`). |
+| `set_staff_notes` | Web Order Clerk: put a `W####-###` web tag at the top of Staff Notes; never rewrites an existing W tag. Defaults to `dry_run=true`. |
+| `set_order_status` | Web Order Clerk: move one order from 7 (Order Received) to 11 (In Production), nothing else. Defaults to `dry_run=true`. |
+| `capture_order_payments` | Web Order Clerk: capture the full authorized amount for up to 12 orders after checks. Defaults to `dry_run=true`. |
+| `get_write_log` | Web Order Clerk: every live write the three tools above made since a date. |
+
+
+## Web Order Clerk tools
+
+`get_order_details`, `set_staff_notes`, `set_order_status` and
+`capture_order_payments` use a separate secret, `BC_ORDERS_WRITE_TOKEN` (a BC
+API account with **Orders: modify** and **Products: read-only**, everything
+else None). The existing tools keep `BC_ACCESS_TOKEN`.
+
+Every request made with that token goes through `bcWrite` in
+[`src/lib/bc-write.js`](src/lib/bc-write.js), which allows only:
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/v2/orders/{id}` | |
+| GET | `/v2/orders/{id}/products` | |
+| GET | `/v2/orders/{id}/shipping_addresses` | |
+| GET | `/v3/orders/{id}/transactions` | |
+| PUT | `/v2/orders/{id}` | body may hold only `staff_notes` (string) and/or `status_id`, and `status_id` must be 11 |
+| POST | `/v3/orders/{id}/payment_actions/capture` | no body: full amount only |
+
+Everything else is rejected with a 403-style error before it is sent: any
+DELETE, any path containing `refund`, `refund_quotes` or `void`, any payment
+action other than capture, and encoded or query-string paths. There are no
+refund, void, cancel, delete or line-item tools. `test/bc-write.test.js` proves
+the blocks.
+
+Live writes are logged to the `ORDER_WRITE_LOG_KV` namespace (timestamp, tool,
+order id, before, after, result; no addresses, emails or phones) and are
+refused if that binding is missing. Read the log with `get_write_log`.
+
+Known-fraud shipping addresses live in `KNOWN_FRAUD_ADDRESSES` in
+[`src/lib/web-orders.js`](src/lib/web-orders.js).
 
 ## New Arrivals sync
 
