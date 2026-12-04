@@ -7,6 +7,10 @@ BC_STORE_HASH="your_store_hash_here"
 # BigCommerce API access token (sent as X-Auth-Token)
 BC_ACCESS_TOKEN="your_access_token_here"
 
+# Web Order Clerk token (Orders: modify, Products: read-only). Used only by
+# get_order_details, set_staff_notes, set_order_status, capture_order_payments.
+BC_ORDERS_WRITE_TOKEN="your_orders_write_token_here"
+
 # Master key: pasted at /authorize to approve new OAuth clients (Claude custom
 # connector). Not sent on API calls. Generate a long random string, e.g.
 # `openssl rand -hex 32`.
