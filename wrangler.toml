@@ -48,12 +48,11 @@ preview_id = "07a36839caae47fd90609cf526b9877c"
 # capture_order_payments; read with get_write_log). No addresses/emails/phones.
 #   wrangler kv namespace create ORDER_WRITE_LOG_KV             -> copy "id"
 #   wrangler kv namespace create ORDER_WRITE_LOG_KV --preview   -> copy "preview_id"
-# The placeholders below make `wrangler deploy` fail until they are replaced.
 # ---------------------------------------------------------------------------
 [[kv_namespaces]]
 binding = "ORDER_WRITE_LOG_KV"
-id = "REPLACE_WITH_ORDER_WRITE_LOG_KV_ID"
-preview_id = "REPLACE_WITH_ORDER_WRITE_LOG_KV_PREVIEW_ID"
+id = "fc4bec59531143109626059ae5e3782e"
+preview_id = "9586ef9213ec46e09e1b499d84cbca1d"
 
 [observability]
 enabled = true
