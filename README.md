@@ -205,8 +205,23 @@ which needs the **Products: modify** scope.
 
 ## Made-to-order lead time (`/lead-time`)
 
-Public endpoint the storefront PDP reads to say "Hand Made to Order — Allow N
-weeks". N comes from the count of BigCommerce orders not yet shipped:
+Public endpoint the storefront PDP reads to say "Hand Made to Order — Allow
+2-3 weeks".
+
+**Current mode: fixed (since 2026-12-23).** The answer comes from
+`LEAD_TIME_CONFIG.fixed` in `src/lead-time.js` (Tersha's setting; change it only
+with her OK, then deploy). No BigCommerce call, no KV:
+
+```json
+{ "weeks_min": 2, "weeks": 3, "message": "Hand Made to Order — Allow 2-3 weeks", "updated_at": "2026-12-23T10:00:00.000Z" }
+```
+
+`weeks` stays a whole number (the upper end) so theme code that reads only
+`weeks` keeps working; `weeks_min` is the lower end and is left out when the
+setting is a single number (`weeksMin: null`).
+
+**Backlog mode (turned off, code kept).** Set `fixed: null` to go back to it.
+N then comes from the count of BigCommerce orders not yet shipped:
 
 | Unshipped orders | Weeks |
 | --- | --- |
@@ -407,7 +422,7 @@ Use `npm run tail` (`wrangler tail`) to stream live logs from a deployed Worker.
 | `/.well-known/oauth-authorization-server` | GET | none | OAuth metadata discovery (RFC 8414). |
 | `/health` | GET | none | Liveness probe. |
 | `/info` | GET | none | Server metadata. |
-| `/lead-time` | GET | none | Made-to-order lead time for the storefront (see below). |
+| `/lead-time` | GET | none | Made-to-order lead time for the storefront (fixed 2-3 weeks; see below). |
 
 ## Notes
 

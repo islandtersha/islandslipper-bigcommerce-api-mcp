@@ -1,17 +1,29 @@
 /**
  * Public made-to-order lead time: GET /lead-time.
  *
- * The storefront PDP reads this to say "Hand Made to Order — Allow N weeks",
- * where N grows with the order backlog (orders not yet shipped). Public and
- * unauthenticated, routed in index.js BEFORE the OAuth provider so /mcp stays
- * exactly as protected as before.
+ * The storefront PDP reads this to say "Hand Made to Order — Allow 2-3 weeks".
+ * Public and unauthenticated, routed in index.js BEFORE the OAuth provider so
+ * /mcp stays exactly as protected as before.
  *
- * Response (never the order count — backlog volume is private):
- *   { "weeks": 8, "message": "Hand Made to Order — Allow 8 weeks",
- *     "updated_at": "2026-10-09T19:00:00.000Z" }
- * plus "fallback": true when no tier could be loaded at all.
+ * TWO MODES (LEAD_TIME_CONFIG.fixed):
  *
- * Freshness: the last result is stored in the LEAD_TIME_KV namespace. A request
+ * 1. Fixed (current, since 2026-12-23): the answer is the `fixed` setting,
+ *    changed only by Tersha (a reviewed edit here plus a deploy). No BigCommerce
+ *    call, no KV read or write:
+ *      { "weeks_min": 2, "weeks": 3,
+ *        "message": "Hand Made to Order — Allow 2-3 weeks",
+ *        "updated_at": "2026-12-23T10:00:00.000Z" }   (= fixed.since)
+ *    `weeks` stays a whole number (the upper end) so older theme code that only
+ *    reads `weeks` keeps working; `weeks_min` is the lower end of the range.
+ *
+ * 2. Backlog (turned off; set `fixed: null` to turn it back on): weeks grow
+ *    with the count of orders not yet shipped, using the tiers below.
+ *    Response (never the order count — backlog volume is private):
+ *      { "weeks": 8, "message": "Hand Made to Order — Allow 8 weeks",
+ *        "updated_at": "2026-10-09T19:00:00.000Z" }
+ *    plus "fallback": true when no tier could be loaded at all.
+ *
+ * Backlog-mode freshness: the last result is stored in the LEAD_TIME_KV namespace. A request
  * that finds it older than freshMs recomputes it with ONE BigCommerce call
  * (GET /v2/orders/count returns every status's count at once). The Cache API is
  * not used because it does nothing on *.workers.dev. Worst-case lag is freshMs
@@ -30,6 +42,13 @@ export const LEAD_TIME_PATH = "/lead-time";
  * Tiers are checked in order; the first whose maxOrders >= backlog wins.
  */
 export const LEAD_TIME_CONFIG = {
+  // FIXED PROMISE — Tersha's setting; change it only with her OK.
+  // weeksMin: lower end of the range (null for a single number);
+  // weeks: upper end, whole number 1-52; since: when the promise was set.
+  // Set `fixed: null` to go back to the backlog tiers below.
+  fixed: { weeksMin: 2, weeks: 3, since: "2026-12-23T10:00:00.000Z" },
+
+  // ---- Backlog mode (used only when `fixed` is null) ----
   tiers: [
     { maxOrders: 10, weeks: 3 },
     { maxOrders: 40, weeks: 6 },
@@ -53,8 +72,34 @@ export const LEAD_TIME_CONFIG = {
   kvKey: "lead-time:v1",
 };
 
-export function leadTimeMessage(weeks) {
-  return `Hand Made to Order — Allow ${weeks} weeks`;
+/** True when weeksMin makes a real range with weeks ("2-3"). */
+function isRange(weeksMin, weeks) {
+  return Number.isInteger(weeksMin) && weeksMin >= 1 && weeksMin < weeks;
+}
+
+export function leadTimeMessage(weeks, weeksMin = null) {
+  const span = isRange(weeksMin, weeks) ? `${weeksMin}-${weeks}` : `${weeks}`;
+  return `Hand Made to Order — Allow ${span} weeks`;
+}
+
+/**
+ * The public record for the fixed setting, or null when it is off or invalid
+ * (an invalid setting is logged and the backlog mode answers instead).
+ */
+export function fixedRecord(fixed) {
+  if (!fixed) return null;
+  const { weeksMin, weeks, since } = fixed;
+  const updated = Date.parse(since);
+  if (!Number.isInteger(weeks) || weeks < 1 || weeks > 52 || Number.isNaN(updated)) {
+    console.error("lead_time status=invalid_fixed_setting");
+    return null;
+  }
+  const record = {};
+  if (isRange(weeksMin, weeks)) record.weeks_min = weeksMin;
+  record.weeks = weeks;
+  record.message = leadTimeMessage(weeks, weeksMin);
+  record.updated_at = new Date(updated).toISOString();
+  return record;
 }
 
 /** Map an unshipped-order count to weeks. */
@@ -103,13 +148,16 @@ function toRecord(stored) {
 }
 
 /**
- * Resolve the current lead time: fresh stored value, else recompute, else the
- * last stored value, else the fallback.
+ * Resolve the current lead time: the fixed setting when on; otherwise fresh
+ * stored value, else recompute, else the last stored value, else the fallback.
  * @param {object} env Worker env (LEAD_TIME_KV, BC_STORE_HASH, BC_ACCESS_TOKEN)
  * @param {object} ctx Worker ctx (waitUntil); optional
  * @param {object} [deps] test seams: bc, now, config
  */
 export async function getLeadTime(env, ctx, { bc, now = new Date(), config = LEAD_TIME_CONFIG } = {}) {
+  const fixed = fixedRecord(config.fixed);
+  if (fixed) return fixed;
+
   const kv = env.LEAD_TIME_KV;
 
   let stored = null;

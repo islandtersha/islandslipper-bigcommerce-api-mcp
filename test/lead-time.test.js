@@ -7,10 +7,15 @@ import {
   countUnshippedOrders,
   getLeadTime,
   handleLeadTime,
+  leadTimeMessage,
+  fixedRecord,
 } from "../src/lead-time.js";
 
 const NOW = new Date("2026-10-09T19:00:00Z");
 const MIN = 60 * 1000;
+// Backlog mode (the fixed setting turned off), for the calculation tests.
+const CALC = { ...LEAD_TIME_CONFIG, fixed: null };
+const URL_ = "https://worker.example/lead-time";
 
 /** BC /v2/orders/count shape. Unshipped (1,7,11,9) here sum to `unshipped`. */
 function countsResponse(unshipped) {
@@ -77,6 +82,81 @@ function quiet(fn) {
   };
 }
 
+// --- Fixed setting (current mode) ------------------------------------------
+
+test("live config: fixed 2-3 weeks, whole-number weeks for older theme code", () => {
+  assert.deepEqual(LEAD_TIME_CONFIG.fixed && {
+    weeksMin: LEAD_TIME_CONFIG.fixed.weeksMin,
+    weeks: LEAD_TIME_CONFIG.fixed.weeks,
+  }, { weeksMin: 2, weeks: 3 });
+  assert.ok(Number.isInteger(LEAD_TIME_CONFIG.fixed.weeks));
+});
+
+test("fixed: answers without BC or KV, same answer every time", async () => {
+  const kv = fakeKv({ weeks: 8, updated_at: NOW.toISOString() });
+  kv.put = async () => { throw new Error("must not write"); };
+  const bc = fakeBc(countsResponse(500));
+  const expected = {
+    weeks_min: 2,
+    weeks: 3,
+    message: "Hand Made to Order — Allow 2-3 weeks",
+    updated_at: "2026-12-23T10:00:00.000Z",
+  };
+  const a = await getLeadTime({ LEAD_TIME_KV: kv }, fakeCtx(), { bc, now: NOW });
+  const b = await getLeadTime({}, fakeCtx(), { bc, now: new Date("2027-03-01T00:00:00Z") });
+  assert.deepEqual(a, expected);
+  assert.deepEqual(b, expected);
+  assert.equal(bc.subrequestCount, 0, "BC never called");
+  assert.deepEqual(Object.keys(a), ["weeks_min", "weeks", "message", "updated_at"]);
+});
+
+test("fixed: GET over HTTP returns the fixed record with the same headers", async () => {
+  const bc = fakeBc(countsResponse(500));
+  const res = await handleLeadTime(
+    new Request(URL_, { headers: { Origin: "https://shop.islandslipper.com" } }),
+    {}, fakeCtx(), { bc, now: NOW }
+  );
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("Cache-Control"), "public, max-age=60");
+  assert.equal(res.headers.get("Access-Control-Allow-Origin"), "https://shop.islandslipper.com");
+  const body = await res.json();
+  assert.equal(body.weeks_min, 2);
+  assert.equal(body.weeks, 3);
+  assert.equal(body.message, "Hand Made to Order — Allow 2-3 weeks");
+  assert.equal(bc.subrequestCount, 0);
+});
+
+test("message: range only when weeksMin is a whole number 1+ below weeks", () => {
+  assert.equal(leadTimeMessage(3, 2), "Hand Made to Order — Allow 2-3 weeks");
+  assert.equal(leadTimeMessage(8), "Hand Made to Order — Allow 8 weeks");
+  for (const bad of [null, 0, 3, 4, 2.5, "2"]) {
+    assert.equal(leadTimeMessage(3, bad), "Hand Made to Order — Allow 3 weeks", `weeksMin ${bad}`);
+  }
+});
+
+test("fixed: single number (weeksMin null) drops weeks_min", () => {
+  assert.deepEqual(fixedRecord({ weeksMin: null, weeks: 4, since: "2026-12-23T10:00:00.000Z" }), {
+    weeks: 4,
+    message: "Hand Made to Order — Allow 4 weeks",
+    updated_at: "2026-12-23T10:00:00.000Z",
+  });
+});
+
+test("fixed: an invalid setting falls back to backlog mode", quiet(async () => {
+  for (const fixed of [
+    { weeksMin: 2, weeks: 0, since: "2026-12-23T10:00:00.000Z" },
+    { weeksMin: 2, weeks: 2.5, since: "2026-12-23T10:00:00.000Z" },
+    { weeksMin: 2, weeks: 3, since: "soon" },
+  ]) {
+    const result = await getLeadTime({ LEAD_TIME_KV: fakeKv() }, fakeCtx(), {
+      bc: fakeBc(countsResponse(20)), now: NOW, config: { ...LEAD_TIME_CONFIG, fixed },
+    });
+    assert.equal(result.weeks, 6);
+  }
+}));
+
+// --- Backlog mode (turned off while `fixed` is set) -------------------------
+
 // --- Tier mapping -----------------------------------------------------------
 
 test("tier mapping at every breakpoint", () => {
@@ -135,7 +215,7 @@ test("malformed count response is an error, not zero orders", async () => {
 test("computes, returns the tier without the count, and stores it", quiet(async () => {
   const kv = fakeKv();
   const ctx = fakeCtx();
-  const result = await getLeadTime({ LEAD_TIME_KV: kv }, ctx, { bc: fakeBc(countsResponse(88)), now: NOW });
+  const result = await getLeadTime({ LEAD_TIME_KV: kv }, ctx, { bc: fakeBc(countsResponse(88)), now: NOW, config: CALC });
   assert.deepEqual(result, {
     weeks: 8,
     message: "Hand Made to Order — Allow 8 weeks",
@@ -151,7 +231,7 @@ test("computes, returns the tier without the count, and stores it", quiet(async 
 test("fresh stored value is served without calling BC", quiet(async () => {
   const kv = fakeKv({ weeks: 6, updated_at: "2026-10-09T18:56:00.000Z" }); // 4 min old
   const bc = fakeBc(countsResponse(500));
-  const result = await getLeadTime({ LEAD_TIME_KV: kv }, fakeCtx(), { bc, now: NOW });
+  const result = await getLeadTime({ LEAD_TIME_KV: kv }, fakeCtx(), { bc, now: NOW, config: CALC });
   assert.equal(result.weeks, 6);
   assert.equal(result.updated_at, "2026-10-09T18:56:00.000Z");
   assert.equal(bc.subrequestCount, 0);
@@ -160,7 +240,7 @@ test("fresh stored value is served without calling BC", quiet(async () => {
 test("stale stored value (5+ min) is recomputed", quiet(async () => {
   const kv = fakeKv({ weeks: 6, updated_at: new Date(NOW - 5 * MIN).toISOString() });
   const bc = fakeBc(countsResponse(150));
-  const result = await getLeadTime({ LEAD_TIME_KV: kv }, fakeCtx(), { bc, now: NOW });
+  const result = await getLeadTime({ LEAD_TIME_KV: kv }, fakeCtx(), { bc, now: NOW, config: CALC });
   assert.equal(result.weeks, 10);
   assert.equal(result.updated_at, NOW.toISOString());
   assert.equal(bc.subrequestCount, 1);
@@ -170,7 +250,7 @@ test("BC failure with a stored value serves the stored value, however old", quie
   const kv = fakeKv({ weeks: 6, updated_at: "2026-10-01T00:00:00.000Z" });
   const result = await getLeadTime({ LEAD_TIME_KV: kv }, fakeCtx(), {
     bc: fakeBc(new Error("HTTP 500")),
-    now: NOW,
+    now: NOW, config: CALC,
   });
   assert.deepEqual(result, {
     weeks: 6,
@@ -184,7 +264,7 @@ test("BC failure with nothing stored serves the 10-week fallback", quiet(async (
   const kv = fakeKv();
   const result = await getLeadTime({ LEAD_TIME_KV: kv }, fakeCtx(), {
     bc: fakeBc(new Error("HTTP 500")),
-    now: NOW,
+    now: NOW, config: CALC,
   });
   assert.deepEqual(result, {
     weeks: 10,
@@ -196,33 +276,33 @@ test("BC failure with nothing stored serves the 10-week fallback", quiet(async (
 }));
 
 test("missing BC secrets serve the fallback", quiet(async () => {
-  const result = await getLeadTime({ LEAD_TIME_KV: fakeKv() }, fakeCtx(), { now: NOW });
+  const result = await getLeadTime({ LEAD_TIME_KV: fakeKv() }, fakeCtx(), { now: NOW, config: CALC });
   assert.equal(result.fallback, true);
   assert.equal(result.weeks, 10);
 }));
 
 test("garbage in KV is ignored and recomputed", quiet(async () => {
   const kv = fakeKv({ weeks: "eight", updated_at: "nope" });
-  const result = await getLeadTime({ LEAD_TIME_KV: kv }, fakeCtx(), { bc: fakeBc(countsResponse(3)), now: NOW });
+  const result = await getLeadTime({ LEAD_TIME_KV: kv }, fakeCtx(), { bc: fakeBc(countsResponse(3)), now: NOW, config: CALC });
   assert.equal(result.weeks, 3);
 }));
 
 test("KV read error or missing binding still answers", quiet(async () => {
   const brokenKv = { get: async () => { throw new Error("kv down"); }, put: async () => {} };
-  const a = await getLeadTime({ LEAD_TIME_KV: brokenKv }, fakeCtx(), { bc: fakeBc(countsResponse(20)), now: NOW });
+  const a = await getLeadTime({ LEAD_TIME_KV: brokenKv }, fakeCtx(), { bc: fakeBc(countsResponse(20)), now: NOW, config: CALC });
   assert.equal(a.weeks, 6);
-  const b = await getLeadTime({}, fakeCtx(), { bc: fakeBc(countsResponse(20)), now: NOW });
+  const b = await getLeadTime({}, fakeCtx(), { bc: fakeBc(countsResponse(20)), now: NOW, config: CALC });
   assert.equal(b.weeks, 6);
 }));
 
 // --- HTTP handler -----------------------------------------------------------
 
-const URL_ = "https://worker.example/lead-time";
 
 test("GET: JSON, browser cache header, no order count anywhere", quiet(async () => {
   const res = await handleLeadTime(new Request(URL_), { LEAD_TIME_KV: fakeKv() }, fakeCtx(), {
     bc: fakeBc(countsResponse(37)),
     now: NOW,
+    config: CALC,
   });
   assert.equal(res.status, 200);
   assert.match(res.headers.get("Content-Type"), /application\/json/);
